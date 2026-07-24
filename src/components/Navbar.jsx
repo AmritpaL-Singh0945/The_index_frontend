@@ -3,17 +3,17 @@ import { useNavigate, useLocation } from 'react-router-dom';
 
 export default function Navbar() {
   const navigate = useNavigate();
-  const location = useLocation(); // Used to trigger a re-check when the route changes
+  const location = useLocation(); 
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [karma, setKarma] = useState(0);
 
-  // Check for the token whenever the route changes
+  // FIXED: Track location.pathname instead of the whole location object
   useEffect(() => {
     const token = localStorage.getItem('token');
     setIsAuthenticated(!!token);
-  }, [location]);
+  }, [location.pathname]);
 
-  // Fetch the user's latest Karma score if they are logged in
+  // FIXED: Track location.pathname here too
   useEffect(() => {
     const fetchKarma = async () => {
       const token = localStorage.getItem('token');
@@ -33,7 +33,7 @@ export default function Navbar() {
     };
     
     fetchKarma();
-  }, [isAuthenticated, location]); // Refreshes karma when navigating between pages
+  }, [isAuthenticated, location.pathname]); 
 
   const handleLogout = () => {
     // 1. Remove the token from storage
