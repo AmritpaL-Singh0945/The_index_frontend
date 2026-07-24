@@ -194,18 +194,19 @@ export default function Chat() {
                   <div ref={messagesEndRef} />
                 </div>
 
-                <form onSubmit={sendMessage} className="flex p-4 border-t-4 border-black bg-gray-50 gap-3">
+                {/* MODIFIED: Added min-w-0, flex-shrink-0, and responsive padding/gaps */}
+                <form onSubmit={sendMessage} className="flex p-3 md:p-4 border-t-4 border-black bg-gray-50 gap-2 md:gap-3">
                   <input
                     type="text"
                     value={currentMessage}
                     onChange={(e) => setCurrentMessage(e.target.value)}
                     placeholder={`Message # ${currentRoom}`}
-                    className="flex-grow px-4 py-3 font-medium transition-all bg-white border-2 border-black outline-none rounded-xl focus:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]"
+                    className="flex-grow min-w-0 px-3 py-3 md:px-4 font-medium transition-all bg-white border-2 border-black outline-none rounded-xl focus:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]"
                   />
                   <button
                     type="submit"
                     disabled={!currentMessage.trim()}
-                    className="px-6 py-3 font-black text-white transition-transform bg-black border-2 border-black rounded-xl shadow-[4px_4px_0px_0px_#A3E635] hover:translate-x-[2px] hover:translate-y-[2px] hover:shadow-[2px_2px_0px_0px_#A3E635] disabled:opacity-50 disabled:hover:translate-x-0 disabled:hover:translate-y-0 disabled:hover:shadow-[4px_4px_0px_0px_#A3E635]"
+                    className="flex-shrink-0 px-4 py-3 md:px-6 font-black text-white transition-transform bg-black border-2 border-black rounded-xl shadow-[4px_4px_0px_0px_#A3E635] hover:translate-x-[2px] hover:translate-y-[2px] hover:shadow-[2px_2px_0px_0px_#A3E635] disabled:opacity-50 disabled:hover:translate-x-0 disabled:hover:translate-y-0 disabled:hover:shadow-[4px_4px_0px_0px_#A3E635]"
                   >
                     SEND
                   </button>
