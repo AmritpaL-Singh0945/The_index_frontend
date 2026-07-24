@@ -5,42 +5,18 @@ export default function Navbar() {
   const navigate = useNavigate();
   const location = useLocation(); 
   const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [karma, setKarma] = useState(0);
 
-  // FIXED: Track location.pathname instead of the whole location object
+  // Track location.pathname instead of the whole location object
   useEffect(() => {
     const token = localStorage.getItem('token');
     setIsAuthenticated(!!token);
   }, [location.pathname]);
 
-  // FIXED: Track location.pathname here too
-  useEffect(() => {
-    const fetchKarma = async () => {
-      const token = localStorage.getItem('token');
-      if (token && isAuthenticated) {
-        try {
-          const response = await fetch(`${import.meta.env.VITE_API_URL}/api/users/profile`, {
-            headers: { 'Authorization': `Bearer ${token}` }
-          });
-          if (response.ok) {
-            const data = await response.json();
-            setKarma(data.karma || 0);
-          }
-        } catch (error) {
-          console.error("Failed to load karma");
-        }
-      }
-    };
-    
-    fetchKarma();
-  }, [isAuthenticated, location.pathname]); 
-
   const handleLogout = () => {
     // 1. Remove the token from storage
     localStorage.removeItem('token');
-    // 2. Update the state and reset karma
+    // 2. Update the state
     setIsAuthenticated(false);
-    setKarma(0);
     // 3. Redirect back to the landing page
     navigate('/');
   };
@@ -62,15 +38,6 @@ export default function Navbar() {
         {isAuthenticated ? (
           // --- LOGGED IN VIEW ---
           <>
-            {/* The Permanent Karma Badge */}
-            <div 
-              className="flex items-center gap-1.5 px-3 py-1 md:px-4 md:py-1.5 text-sm md:text-base font-black bg-yellow-300 border-2 border-black rounded-full shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] md:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]" 
-              title="Your Reputation Score"
-            >
-              <span>⭐</span>
-              <span>{karma}</span>
-            </div>
-
             {/* Profile Icon */}
             <button 
               onClick={() => navigate('/profile')}
