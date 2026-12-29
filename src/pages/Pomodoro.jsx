@@ -70,6 +70,7 @@ export default function Pomodoro() {
   const [membersInRoom, setMembersInRoom] = useState([]);
   const [showCelebration, setShowCelebration] = useState(false);
   const [lastReward, setLastReward] = useState(null);
+  const [liveLoggedMins, setLiveLoggedMins] = useState(0);
 
   // Zen mode & ambient focus noise (Web Audio brown noise — zero external assets)
   const [zenMode, setZenMode] = useState(false);
@@ -219,6 +220,19 @@ export default function Pomodoro() {
       );
     };
 
+    const onMinuteLogged = (data = {}) => {
+      if (typeof data.sessionMinutes === 'number') {
+        setLiveLoggedMins(data.sessionMinutes);
+      }
+      if (data.addedMinutes) {
+        showToast(
+          `+${data.addedMinutes}m logged live to Leaderboard (Week: ${data.weeklyFocusMinutes}m)`,
+          'info',
+          2600
+        );
+      }
+    };
+
     const onReconnect = () => {
       if (joinedRef.current) {
         socket.emit('join_room', { roomName: GLOBAL_ROOM_NAME, topic: topicRef.current });
@@ -229,6 +243,7 @@ export default function Pomodoro() {
     socket.on('presence_update', onPresenceUpdate);
     socket.on('timer_complete', onTimerComplete);
     socket.on('sprint_logged', onSprintLogged);
+    socket.on('focus_minute_logged', onMinuteLogged);
     socket.on('connect', onReconnect);
 
     return () => {
@@ -236,6 +251,7 @@ export default function Pomodoro() {
       socket.off('presence_update', onPresenceUpdate);
       socket.off('timer_complete', onTimerComplete);
       socket.off('sprint_logged', onSprintLogged);
+      socket.off('focus_minute_logged', onMinuteLogged);
       socket.off('connect', onReconnect);
       if (joinedRef.current) {
         socket.emit('leave_room', GLOBAL_ROOM_NAME);
@@ -260,6 +276,7 @@ export default function Pomodoro() {
     setMembersInRoom([]);
     setTimerRunning(false);
     setShowCelebration(false);
+    setLiveLoggedMins(0);
   };
 
   const startSyncTimer = () => {
@@ -476,6 +493,11 @@ export default function Pomodoro() {
                     <div className="font-mono text-6xl sm:text-7xl font-extrabold tracking-tight tabular-nums leading-none">
                       {formatTime(timeLeft)}
                     </div>
+                    {liveLoggedMins > 0 && !showCelebration && (
+                      <span className="mt-2 px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase bg-[#A3E635] text-black rounded-full">
+                        +{liveLoggedMins}m on board
+                      </span>
+                    )}
                   </div>
                 </div>
 
