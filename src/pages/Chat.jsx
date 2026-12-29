@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   BarChart3,
   Code2,
+  CornerUpLeft,
   Flag,
   Globe,
   Hash,
@@ -28,6 +29,24 @@ function getChannelIcon(channel) {
   return Hash;
 }
 
+// Format timestamps in the viewer's own local timezone (fixes UTC vs IST mismatch)
+function formatMessageTime(msg) {
+  if (msg?.createdAt) {
+    const parsed = new Date(msg.createdAt);
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+  }
+  return msg?.time || '';
+}
+
+function formatTypingLabel(users) {
+  if (!users || users.length === 0) return '';
+  if (users.length === 1) return `@${users[0]} is typing`;
+  if (users.length === 2) return `@${users[0]} and @${users[1]} are typing`;
+  return `${users.length} students are typing`;
+}
+
 export default function Chat() {
   const { socket, isConnected } = useSocket();
   const { showToast } = useToast();
@@ -41,6 +60,11 @@ export default function Chat() {
   const [messages, setMessages] = useState([]);
   const [onlineUsers, setOnlineUsers] = useState([]);
 
+  // Typing indicators & reply-to-message state
+  const [typingUsers, setTypingUsers] = useState([]);
+  const [replyingTo, setReplyingTo] = useState(null); // { id, sender, text }
+  const [highlightedId, setHighlightedId] = useState(null);
+
   const [showRequestModal, setShowRequestModal] = useState(false);
   const [reqSubmitting, setReqSubmitting] = useState(false);
   const [reqForm, setReqForm] = useState({ name: '', description: '', department: '' });
@@ -51,10 +75,32 @@ export default function Chat() {
 
   const messagesEndRef = useRef(null);
   const activeRoomRef = useRef(null);
+  const inputRef = useRef(null);
+  const isTypingRef = useRef(false);
+  const typingTimeoutRef = useRef(null);
+  const highlightTimeoutRef = useRef(null);
 
   useEffect(() => {
     activeRoomRef.current = activeTarget?.roomName || null;
   }, [activeTarget]);
+
+  const stopTypingEmit = useCallback((roomName = activeRoomRef.current) => {
+    if (typingTimeoutRef.current) {
+      clearTimeout(typingTimeoutRef.current);
+      typingTimeoutRef.current = null;
+    }
+    if (isTypingRef.current && socket && roomName) {
+      socket.emit('typing_stop', { roomName });
+    }
+    isTypingRef.current = false;
+  }, [socket]);
+
+  useEffect(() => {
+    return () => {
+      stopTypingEmit();
+      if (highlightTimeoutRef.current) clearTimeout(highlightTimeoutRef.current);
+    };
+  }, [stopTypingEmit]);
 
   const loadChannels = useCallback(async () => {
     try {
@@ -86,11 +132,14 @@ export default function Chat() {
 
   const joinRoom = useCallback((target) => {
     if (!socket || !target?.roomName) return;
+    stopTypingEmit();
     setMessages([]);
     setOnlineUsers([]);
+    setTypingUsers([]);
+    setReplyingTo(null);
     setActiveTarget(target);
     socket.emit('join_room', { roomName: target.roomName, leavePrevious: true });
-  }, [socket]);
+  }, [socket, stopTypingEmit]);
 
   const dmQuery = searchParams.get('dm');
   useEffect(() => {
@@ -114,13 +163,27 @@ export default function Chat() {
     const onMessage = (data) => {
       if (data?.roomName === activeRoomRef.current) {
         setMessages((prev) => [...prev, data]);
+        if (data?.sender) {
+          setTypingUsers((prev) => prev.filter((u) => u !== data.sender));
+        }
       }
     };
 
     const onMessageDeleted = ({ roomName, messageId }) => {
       if (roomName === activeRoomRef.current) {
         setMessages((prev) => prev.filter((m) => String(m.id) !== String(messageId)));
+        setReplyingTo((prev) => (prev && String(prev.id) === String(messageId) ? null : prev));
       }
+    };
+
+    const onUserTyping = ({ roomName, username: typingName }) => {
+      if (roomName !== activeRoomRef.current || !typingName || typingName === username) return;
+      setTypingUsers((prev) => (prev.includes(typingName) ? prev : [...prev, typingName]));
+    };
+
+    const onUserStopTyping = ({ roomName, username: typingName }) => {
+      if (roomName !== activeRoomRef.current || !typingName) return;
+      setTypingUsers((prev) => prev.filter((u) => u !== typingName));
     };
 
     const onUsers = (users) => {
@@ -144,6 +207,8 @@ export default function Chat() {
     socket.on('chat_history', onHistory);
     socket.on('receive_message', onMessage);
     socket.on('message_deleted', onMessageDeleted);
+    socket.on('user_typing', onUserTyping);
+    socket.on('user_stop_typing', onUserStopTyping);
     socket.on('users_update', onUsers);
     socket.on('room_error', onRoomError);
     socket.on('channels_updated', onChannelsUpdated);
@@ -153,6 +218,8 @@ export default function Chat() {
       socket.off('chat_history', onHistory);
       socket.off('receive_message', onMessage);
       socket.off('message_deleted', onMessageDeleted);
+      socket.off('user_typing', onUserTyping);
+      socket.off('user_stop_typing', onUserStopTyping);
       socket.off('users_update', onUsers);
       socket.off('room_error', onRoomError);
       socket.off('channels_updated', onChannelsUpdated);
@@ -161,30 +228,87 @@ export default function Chat() {
         socket.emit('leave_room', activeRoomRef.current);
       }
     };
-  }, [socket, showToast, loadChannels]);
+  }, [socket, showToast, loadChannels, username]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+  }, [messages, typingUsers]);
 
   const leaveRoom = () => {
+    stopTypingEmit();
     if (socket && activeTarget?.roomName) {
       socket.emit('leave_room', activeTarget.roomName);
     }
     setActiveTarget(null);
     setMessages([]);
     setOnlineUsers([]);
+    setTypingUsers([]);
+    setReplyingTo(null);
     if (dmQuery) setSearchParams({}, { replace: true });
+  };
+
+  const handleInputChange = (e) => {
+    const value = e.target.value;
+    setCurrentMessage(value);
+
+    const roomName = activeTarget?.roomName;
+    if (!socket || !roomName) return;
+
+    if (!value.trim()) {
+      stopTypingEmit(roomName);
+      return;
+    }
+
+    if (!isTypingRef.current) {
+      isTypingRef.current = true;
+      socket.emit('typing_start', { roomName });
+    }
+
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+    typingTimeoutRef.current = setTimeout(() => {
+      stopTypingEmit(roomName);
+    }, 1800);
   };
 
   const sendMessage = (e) => {
     e.preventDefault();
     if (!socket || !activeTarget?.roomName || !currentMessage.trim()) return;
+
     socket.emit('send_message', {
       roomName: activeTarget.roomName,
-      text: currentMessage.trim()
+      text: currentMessage.trim(),
+      replyTo: replyingTo
+        ? {
+            id: String(replyingTo.id),
+            sender: replyingTo.sender,
+            text: replyingTo.text.slice(0, 140)
+          }
+        : null
     });
+
+    stopTypingEmit(activeTarget.roomName);
     setCurrentMessage('');
+    setReplyingTo(null);
+  };
+
+  const handleStartReply = (msg) => {
+    if (!msg?.id) return;
+    setReplyingTo({
+      id: String(msg.id),
+      sender: msg.sender,
+      text: msg.text
+    });
+    inputRef.current?.focus();
+  };
+
+  const scrollToMessage = (messageId) => {
+    if (!messageId) return;
+    const el = document.getElementById(`msg-${messageId}`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setHighlightedId(String(messageId));
+    if (highlightTimeoutRef.current) clearTimeout(highlightTimeoutRef.current);
+    highlightTimeoutRef.current = setTimeout(() => setHighlightedId(null), 1500);
   };
 
   const handleUnsend = (msg) => {
@@ -362,7 +486,7 @@ export default function Chat() {
                 </div>
                 <h3 className="text-2xl font-bold">Pick a channel or DM</h3>
                 <p className="mt-1 text-sm font-medium text-gray-600">
-                  Messages persist in the database. You can unsend your own anytime.
+                  Reply to specific messages, see live typing, and unsend anytime.
                 </p>
               </div>
             ) : (
@@ -405,12 +529,16 @@ export default function Chat() {
                   ) : (
                     messages.map((msg, idx) => {
                       const isMine = msg.sender === username;
+                      const isHighlighted = msg.id && String(msg.id) === highlightedId;
                       return (
                         <motion.div
                           key={msg.id || idx}
+                          id={msg.id ? `msg-${msg.id}` : undefined}
                           initial={{ opacity: 0, y: 8 }}
                           animate={{ opacity: 1, y: 0 }}
-                          className={`group flex gap-2.5 max-w-[85%] md:max-w-[72%] ${isMine ? 'self-end flex-row-reverse' : 'self-start'}`}
+                          className={`group flex gap-2.5 max-w-[88%] md:max-w-[74%] rounded-2xl transition-colors ${
+                            isMine ? 'self-end flex-row-reverse' : 'self-start'
+                          } ${isHighlighted ? 'ring-4 ring-[#FFE600] bg-[#FFE600]/20 p-1' : ''}`}
                         >
                           {!isMine && (
                             <button
@@ -421,7 +549,7 @@ export default function Chat() {
                               <AvatarBadge name={msg.sender} className="w-9 h-9 text-xs rounded-full shadow-[2px_2px_0_0_#000]" />
                             </button>
                           )}
-                          <div className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}>
+                          <div className={`flex flex-col min-w-0 ${isMine ? 'items-end' : 'items-start'}`}>
                             <div className="flex items-center gap-2 mb-0.5 px-1">
                               {!isMine && (
                                 <button
@@ -432,13 +560,22 @@ export default function Chat() {
                                 </button>
                               )}
                               <span className="font-mono text-[10px] font-medium text-gray-400">
-                                {msg.time}
+                                {formatMessageTime(msg)}
                               </span>
+                              {msg.id && (
+                                <button
+                                  onClick={() => handleStartReply(msg)}
+                                  title="Reply to message"
+                                  className="opacity-70 group-hover:opacity-100 text-gray-500 hover:text-black transition-opacity"
+                                >
+                                  <CornerUpLeft className="w-3 h-3" strokeWidth={2.5} />
+                                </button>
+                              )}
                               {isMine && msg.id && (
                                 <button
                                   onClick={() => handleUnsend(msg)}
                                   title="Unsend message"
-                                  className="opacity-60 group-hover:opacity-100 text-gray-500 hover:text-red-600 transition-opacity"
+                                  className="opacity-70 group-hover:opacity-100 text-gray-500 hover:text-red-600 transition-opacity"
                                 >
                                   <Trash2 className="w-3 h-3" strokeWidth={2.5} />
                                 </button>
@@ -457,29 +594,110 @@ export default function Chat() {
                                 </button>
                               )}
                             </div>
+
                             <div
-                              className={`px-4 py-2.5 text-sm font-medium border-2 border-black rounded-2xl break-words shadow-[3px_3px_0_0_#000] ${
+                              className={`px-4 py-2.5 text-sm font-medium border-2 border-black rounded-2xl break-words shadow-[3px_3px_0_0_#000] max-w-full ${
                                 isMine ? 'bg-[#A3E635] rounded-br-sm' : 'bg-white rounded-bl-sm'
                               }`}
                             >
-                              {msg.text}
+                              {msg.replyTo && (
+                                <button
+                                  type="button"
+                                  onClick={() => scrollToMessage(msg.replyTo.id)}
+                                  className={`w-full text-left mb-2 px-2.5 py-1.5 rounded-xl border-l-4 border-black text-xs transition-opacity hover:opacity-80 ${
+                                    isMine ? 'bg-black/10' : 'bg-[#F4F4F0]'
+                                  }`}
+                                >
+                                  <div className="font-bold text-[10px] uppercase tracking-wider">
+                                    @{msg.replyTo.sender}
+                                  </div>
+                                  <div className="truncate opacity-80">{msg.replyTo.text}</div>
+                                </button>
+                              )}
+                              <div>{msg.text}</div>
                             </div>
                           </div>
                         </motion.div>
                       );
                     })
                   )}
+
+                  {/* WhatsApp-style Live Typing Indicator */}
+                  <AnimatePresence>
+                    {typingUsers.length > 0 && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: 6 }}
+                        className="self-start inline-flex items-center gap-2.5 px-3.5 py-2 bg-white border-2 border-black rounded-2xl rounded-bl-sm shadow-[2px_2px_0_0_#000]"
+                      >
+                        <div className="flex items-center gap-1">
+                          {[0, 1, 2].map((dot) => (
+                            <motion.span
+                              key={dot}
+                              animate={{ y: [0, -4, 0] }}
+                              transition={{
+                                duration: 0.65,
+                                repeat: Infinity,
+                                delay: dot * 0.14
+                              }}
+                              className="w-1.5 h-1.5 bg-black rounded-full"
+                            />
+                          ))}
+                        </div>
+                        <span className="font-mono text-[11px] font-bold text-gray-700">
+                          {formatTypingLabel(typingUsers)}
+                        </span>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+
                   <div ref={messagesEndRef} />
                 </div>
+
+                {/* Quoted Reply Bar Above Composer */}
+                <AnimatePresence>
+                  {replyingTo && (
+                    <motion.div
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      exit={{ opacity: 0, height: 0 }}
+                      className="overflow-hidden border-t-[3px] border-black bg-[#FFE600]/60"
+                    >
+                      <div className="flex items-center justify-between gap-3 px-4 py-2.5">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <CornerUpLeft className="w-4 h-4 flex-shrink-0" strokeWidth={2.5} />
+                          <div className="min-w-0">
+                            <div className="font-mono text-[10px] font-extrabold uppercase">
+                              Replying to @{replyingTo.sender}
+                            </div>
+                            <div className="text-xs font-medium text-black/80 truncate">
+                              {replyingTo.text}
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setReplyingTo(null)}
+                          className="p-1 bg-white border-2 border-black rounded-lg flex-shrink-0"
+                          title="Cancel reply"
+                        >
+                          <X className="w-3.5 h-3.5" strokeWidth={2.5} />
+                        </button>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
 
                 {/* Composer */}
                 <form onSubmit={sendMessage} className="flex p-3 md:p-4 border-t-[3px] border-black bg-[#F4F4F0] gap-2.5">
                   <input
+                    ref={inputRef}
                     type="text"
                     maxLength={1000}
                     value={currentMessage}
-                    onChange={(e) => setCurrentMessage(e.target.value)}
-                    placeholder={`Message ${activeTarget.label}...`}
+                    onChange={handleInputChange}
+                    placeholder={replyingTo ? `Reply to @${replyingTo.sender}...` : `Message ${activeTarget.label}...`}
                     className="flex-grow min-w-0 px-4 py-3 text-sm font-medium bg-white border-[3px] border-black outline-none rounded-2xl focus:shadow-[3px_3px_0_0_#A3E635]"
                   />
                   <button
