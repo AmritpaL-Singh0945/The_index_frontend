@@ -137,8 +137,8 @@ export default function Vault() {
       e.target.value = '';
       return;
     }
-    if (file.size > 8 * 1024 * 1024) {
-      showToast('PDF file must be 8 MB or smaller.', 'error');
+    if (file.size > 4 * 1024 * 1024) {
+      showToast('PDF file must be 4 MB or smaller.', 'error');
       e.target.value = '';
       return;
     }
@@ -830,7 +830,7 @@ export default function Vault() {
                 {form.type === 'note' && (
                   <div>
                     <label className="block mb-1 text-xs font-bold uppercase tracking-wider">
-                      Upload PDF File (Max 8 MB)
+                      Upload PDF File (Max 4 MB)
                     </label>
                     {pdfFile ? (
                       <div className="flex items-center justify-between gap-2 p-3 bg-[#FFE600]/40 border-2 border-black rounded-xl">
