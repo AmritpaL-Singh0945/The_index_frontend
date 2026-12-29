@@ -9,6 +9,7 @@ import {
   Link2,
   MapPin,
   MessageSquare,
+  Radio,
   Star,
   Timer,
   Users,
@@ -18,6 +19,7 @@ import Navbar from '../components/Navbar';
 import AvatarBadge from '../components/AvatarBadge';
 import { apiFetch } from '../utils/auth';
 import { useToast } from '../context/ToastContext';
+import { useSocket } from '../context/SocketContext';
 
 const QUICK_TOPICS = ['DBMS', 'OS', 'DSA', 'CN', 'React', 'Math'];
 const EXAM_STORAGE_KEY = 'the_index_exam_countdown';
@@ -37,9 +39,11 @@ function loadSavedExam() {
 export default function Dashboard() {
   const navigate = useNavigate();
   const { showToast } = useToast();
+  const { socket } = useSocket();
   const [userData, setUserData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [chatActivity, setChatActivity] = useState({ totalActive: 0, rooms: [] });
 
   const [exam, setExam] = useState(() => loadSavedExam());
   const [editingExam, setEditingExam] = useState(false);
@@ -89,6 +93,41 @@ export default function Dashboard() {
       active = false;
     };
   }, []);
+
+  // Load initial active chatroom count and keep it live via Socket.io
+  useEffect(() => {
+    let active = true;
+    const loadActivity = async () => {
+      try {
+        const res = await fetch(`${import.meta.env.VITE_API_URL}/api/chat-activity`);
+        if (active && res.ok) {
+          const data = await res.json();
+          setChatActivity({
+            totalActive: Number(data.totalActive) || 0,
+            rooms: Array.isArray(data.rooms) ? data.rooms : []
+          });
+        }
+      } catch {
+        // non-fatal
+      }
+    };
+    loadActivity();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!socket) return undefined;
+    const onActivityUpdate = (data) => {
+      setChatActivity({
+        totalActive: Number(data?.totalActive) || 0,
+        rooms: Array.isArray(data?.rooms) ? data.rooms : []
+      });
+    };
+    socket.on('chat_activity_update', onActivityUpdate);
+    return () => socket.off('chat_activity_update', onActivityUpdate);
+  }, [socket]);
 
   const handleAccept = async (targetUsername) => {
     try {
@@ -254,6 +293,57 @@ export default function Dashboard() {
             {error}
           </div>
         )}
+
+        {/* LIVE CHATROOMS ACTIVITY CONTAINER */}
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          onClick={() => navigate('/chat')}
+          className="mb-7 p-4 md:p-5 bg-white rounded-2xl nb-card nb-card-hover cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        >
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-12 h-12 flex-shrink-0 bg-[#FF90E8] border-[3px] border-black rounded-2xl shadow-[3px_3px_0_0_#000] flex items-center justify-center relative">
+              <Radio className="w-6 h-6" strokeWidth={2.5} />
+              <span
+                className={`absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full border-2 border-black ${
+                  chatActivity.totalActive > 0 ? 'bg-[#A3E635] animate-pulse' : 'bg-gray-300'
+                }`}
+              />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-2xl font-extrabold leading-none tabular-nums">
+                  {chatActivity.totalActive}
+                </span>
+                <span className="text-sm md:text-base font-bold">
+                  {chatActivity.totalActive === 1
+                    ? 'student active in chatrooms'
+                    : 'students active in chatrooms'}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                {chatActivity.rooms.length > 0 ? (
+                  chatActivity.rooms.map((room) => (
+                    <span
+                      key={room.name}
+                      className="px-2 py-0.5 font-mono text-[10px] font-bold uppercase bg-[#F4F4F0] border-2 border-black rounded-full"
+                    >
+                      #{room.name}: {room.count}
+                    </span>
+                  ))
+                ) : (
+                  <span className="font-mono text-[11px] font-medium text-gray-500">
+                    Channels are quiet right now — start a conversation.
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <span className="flex-shrink-0 px-4 py-2 text-xs font-bold uppercase text-white bg-black rounded-xl border-2 border-black shadow-[3px_3px_0_0_#A3E635] text-center">
+            Open Chat →
+          </span>
+        </motion.div>
 
         {/* PROFILE COMPLETION NUDGE (XP BAR) */}
         {profileCompletion < 100 && (
