@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { GoogleLogin } from '@react-oauth/google';
+import { setToken } from '../utils/auth';
 
 export default function GoogleAuthButton({ label = 'continue_with', onError }) {
   const navigate = useNavigate();
@@ -27,7 +28,7 @@ export default function GoogleAuthButton({ label = 'continue_with', onError }) {
       const data = await response.json().catch(() => ({}));
 
       if (response.ok && data.token) {
-        localStorage.setItem('token', data.token);
+        setToken(data.token);
         navigate(data.isNewUser ? '/profile' : '/dashboard');
       } else {
         onError?.(data.message || 'Google Sign-In failed. Please try again.');

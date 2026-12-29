@@ -1,71 +1,269 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  Check,
+  Headphones,
+  Maximize2,
+  Minimize2,
+  Pause,
+  Play,
+  RotateCcw,
+  Timer,
+  Volume2
+} from 'lucide-react';
 import Navbar from '../components/Navbar';
-import { motion, AnimatePresence } from 'framer-motion';
-import { io } from 'socket.io-client';
+import AvatarBadge from '../components/AvatarBadge';
+import UserProfileModal from '../components/UserProfileModal';
+import { useSocket } from '../context/SocketContext';
+import { useToast } from '../context/ToastContext';
+import { apiFetch, getTokenPayload } from '../utils/auth';
 
-const socket = io(`${import.meta.env.VITE_API_URL}`);
-const GLOBAL_ROOM_NAME = "Global_Focus_Room";
+const GLOBAL_ROOM_NAME = 'Global_Focus_Room';
+const TOTAL_SECONDS = 25 * 60;
+const PRESET_TOPICS = ['DBMS', 'Operating Systems', 'DSA Grind', 'Computer Networks', 'Web Dev', 'Assignment'];
+
+const CONFETTI_PIECES = Array.from({ length: 24 }, (_, i) => ({
+  id: i,
+  color: ['#A3E635', '#FFE600', '#00E5FF', '#FF90E8', '#FFFFFF'][i % 5],
+  x: (Math.sin(i * 1.9) * 180),
+  y: -140 - (i % 5) * 28,
+  rotate: (i % 2 === 0 ? 1 : -1) * (90 + i * 18)
+}));
+
+function playCompletionChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.001, ctx.currentTime + i * 0.11);
+      gain.gain.exponentialRampToValueAtTime(0.18, ctx.currentTime + i * 0.11 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i * 0.11 + 0.45);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(ctx.currentTime + i * 0.11);
+      osc.stop(ctx.currentTime + i * 0.11 + 0.48);
+    });
+  } catch {
+    // ignore autoplay errors
+  }
+}
 
 export default function Pomodoro() {
-  const [isConnected, setIsConnected] = useState(socket.connected);
-  const [hasJoined, setHasJoined] = useState(false);
-  const [studyTopic, setStudyTopic] = useState("");
+  const navigate = useNavigate();
+  const { socket, isConnected } = useSocket();
+  const { showToast } = useToast();
+  const [searchParams] = useSearchParams();
 
-  const [timeLeft, setTimeLeft] = useState(25 * 60);
-  const [usersInRoom, setUsersInRoom] = useState([]);
-  const [username, setUsername] = useState("Student");
+  const username = useMemo(() => getTokenPayload()?.username || 'Student', []);
+  const initialTopic = searchParams.get('topic') || '';
+  const [hasJoined, setHasJoined] = useState(false);
+  const [studyTopic, setStudyTopic] = useState(initialTopic);
+
+  const [timeLeft, setTimeLeft] = useState(TOTAL_SECONDS);
+  const [timerRunning, setTimerRunning] = useState(false);
+  const [membersInRoom, setMembersInRoom] = useState([]);
+  const [showCelebration, setShowCelebration] = useState(false);
+  const [lastReward, setLastReward] = useState(null);
+
+  // Zen mode & ambient focus noise (Web Audio brown noise — zero external assets)
+  const [zenMode, setZenMode] = useState(false);
+  const [ambientOn, setAmbientOn] = useState(false);
+  const audioRef = useRef(null);
+
+  // Local sprint task scratchpad
+  const [tasks, setTasks] = useState([]);
+  const [taskInput, setTaskInput] = useState('');
 
   const [selectedProfile, setSelectedProfile] = useState(null);
   const [profileLoading, setProfileLoading] = useState(false);
 
+  const joinedRef = useRef(false);
+  const topicRef = useRef('');
+
   useEffect(() => {
-    const token = localStorage.getItem('token');
-    if (token) {
-      try {
-        const payload = JSON.parse(atob(token.split('.')[1]));
-        if (payload.username) setUsername(payload.username);
-      } catch (e) {
-        console.error("Token decode error");
-      }
-    }
+    joinedRef.current = hasJoined;
+    topicRef.current = studyTopic;
+  }, [hasJoined, studyTopic]);
 
-    // FIX: Named function references prevent React from aggressively wiping the listeners
-    const onConnect = () => setIsConnected(true);
-    const onDisconnect = () => setIsConnected(false);
-    const onTimerUpdate = (time) => setTimeLeft(time);
-    const onUsersUpdate = (users) => setUsersInRoom(users);
-
-    socket.on('connect', onConnect);
-    socket.on('disconnect', onDisconnect);
-    socket.on('timer_update', onTimerUpdate);
-    socket.on('users_update', onUsersUpdate);
-
+  // Clean up ambient noise on unmount
+  useEffect(() => {
     return () => {
-      socket.off('connect', onConnect);
-      socket.off('disconnect', onDisconnect);
-      socket.off('timer_update', onTimerUpdate);
-      socket.off('users_update', onUsersUpdate);
+      if (audioRef.current) {
+        try {
+          audioRef.current.source.stop();
+          audioRef.current.ctx.close();
+        } catch {
+          // ignore
+        }
+        audioRef.current = null;
+      }
     };
   }, []);
 
-  const joinRoom = (e) => {
-    e.preventDefault();
-    if (!studyTopic.trim()) return;
+  const toggleAmbient = () => {
+    if (ambientOn && audioRef.current) {
+      try {
+        audioRef.current.source.stop();
+        audioRef.current.ctx.close();
+      } catch {
+        // ignore
+      }
+      audioRef.current = null;
+      setAmbientOn(false);
+      return;
+    }
 
-    const userPayload = `${username}:::${studyTopic}`;
-    socket.emit('join_room', { roomName: GLOBAL_ROOM_NAME, username: userPayload });
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const bufferSize = 2 * ctx.sampleRate;
+      const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+      const output = noiseBuffer.getChannelData(0);
+      let lastOut = 0.0;
+      for (let i = 0; i < bufferSize; i += 1) {
+        const white = Math.random() * 2 - 1;
+        output[i] = (lastOut + 0.02 * white) / 1.02;
+        lastOut = output[i];
+        output[i] *= 0.65;
+      }
+      const source = ctx.createBufferSource();
+      source.buffer = noiseBuffer;
+      source.loop = true;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 340;
+
+      const gain = ctx.createGain();
+      gain.gain.value = 0.28;
+
+      source.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      source.start();
+
+      audioRef.current = { ctx, source };
+      setAmbientOn(true);
+    } catch {
+      showToast('Could not start focus audio in this browser.', 'error');
+    }
+  };
+
+  useEffect(() => {
+    if (!socket) return undefined;
+
+    const onTimerUpdate = (payload) => {
+      if (typeof payload === 'number') {
+        setTimeLeft(payload);
+      } else if (payload) {
+        setTimeLeft(payload.timeLeft);
+        setTimerRunning(Boolean(payload.timerRunning));
+      }
+    };
+
+    const onPresenceUpdate = (members) => {
+      if (Array.isArray(members)) {
+        setMembersInRoom(members);
+      }
+    };
+
+    const onTimerComplete = async (payload) => {
+      playCompletionChime();
+      setShowCelebration(true);
+      const durationMinutes = Number(payload?.durationMinutes) || 25;
+
+      try {
+        const res = await apiFetch('/api/pulse/sessions/log', {
+          method: 'POST',
+          body: JSON.stringify({
+            topic: topicRef.current || 'Deep Focus',
+            durationMinutes,
+            shareToFeed: true
+          })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          setLastReward(data.stats);
+          showToast(
+            `Sprint logged. +${data.stats.xpEarned} Karma • Day ${data.stats.streakCount} Streak`,
+            'success',
+            5500
+          );
+          return;
+        }
+      } catch {
+        // non-fatal fallback toast
+      }
+      showToast('Sprint complete. Take a 5 min breather.', 'success', 5000);
+    };
+
+    const onReconnect = () => {
+      if (joinedRef.current) {
+        socket.emit('join_room', { roomName: GLOBAL_ROOM_NAME, topic: topicRef.current });
+      }
+    };
+
+    socket.on('timer_update', onTimerUpdate);
+    socket.on('presence_update', onPresenceUpdate);
+    socket.on('timer_complete', onTimerComplete);
+    socket.on('connect', onReconnect);
+
+    return () => {
+      socket.off('timer_update', onTimerUpdate);
+      socket.off('presence_update', onPresenceUpdate);
+      socket.off('timer_complete', onTimerComplete);
+      socket.off('connect', onReconnect);
+      if (joinedRef.current) {
+        socket.emit('leave_room', GLOBAL_ROOM_NAME);
+      }
+    };
+  }, [socket, showToast]);
+
+  const joinRoom = (e, topicOverride) => {
+    e?.preventDefault();
+    const chosen = (topicOverride ?? studyTopic).trim();
+    if (!socket || !chosen) return;
+    setStudyTopic(chosen);
+    socket.emit('join_room', { roomName: GLOBAL_ROOM_NAME, topic: chosen });
     setHasJoined(true);
+    setShowCelebration(false);
   };
 
   const leaveRoom = () => {
-    socket.emit('leave_room');
+    if (socket) socket.emit('leave_room', GLOBAL_ROOM_NAME);
     setHasJoined(false);
-    setStudyTopic("");
-    setUsersInRoom([]);
+    setZenMode(false);
+    setMembersInRoom([]);
+    setTimerRunning(false);
+    setShowCelebration(false);
   };
 
   const startSyncTimer = () => {
-    socket.emit('start_timer', GLOBAL_ROOM_NAME);
+    setShowCelebration(false);
+    socket?.emit('start_timer', GLOBAL_ROOM_NAME);
+  };
+  const pauseSyncTimer = () => socket?.emit('pause_timer', GLOBAL_ROOM_NAME);
+  const resetSyncTimer = () => {
+    setShowCelebration(false);
+    socket?.emit('reset_timer', GLOBAL_ROOM_NAME);
+  };
+
+  const addTask = (e) => {
+    e.preventDefault();
+    if (!taskInput.trim()) return;
+    setTasks((prev) => [...prev, { id: Date.now(), text: taskInput.trim(), done: false }]);
+    setTaskInput('');
+  };
+
+  const toggleTask = (id) => {
+    setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, done: !t.done } : t)));
   };
 
   const handleProfileClick = async (targetUsername) => {
@@ -73,218 +271,349 @@ export default function Pomodoro() {
     setSelectedProfile({ username: targetUsername });
 
     try {
-      const token = localStorage.getItem('token');
-      const response = await fetch(`${import.meta.env.VITE_API_URL}/api/users/public/${targetUsername}`, {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
+      const response = await apiFetch(`/api/users/public/${encodeURIComponent(targetUsername)}`);
       if (response.ok) {
         const data = await response.json();
         setSelectedProfile(data);
+      } else {
+        showToast('Could not load profile.', 'error');
+        setSelectedProfile(null);
       }
-    } catch (error) {
-      console.error("Failed to fetch profile");
+    } catch {
+      showToast('Failed to fetch profile.', 'error');
+      setSelectedProfile(null);
     } finally {
       setProfileLoading(false);
     }
   };
 
   const formatTime = (seconds) => {
-    const m = Math.floor(seconds / 60);
-    const s = seconds % 60;
+    const safe = Math.max(0, Number(seconds) || 0);
+    const m = Math.floor(safe / 60);
+    const s = safe % 60;
     return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
 
+  // SVG Circle Ring Math
+  const radius = 128;
+  const circumference = 2 * Math.PI * radius;
+  const progress = Math.max(0, Math.min(1, (TOTAL_SECONDS - timeLeft) / TOTAL_SECONDS));
+  const strokeDashoffset = circumference * (1 - progress);
+  const ringColor = timerRunning ? '#A3E635' : showCelebration ? '#FF90E8' : '#FFE600';
+
   return (
-    <div className="flex flex-col min-h-screen bg-[#F4F4F0] text-black font-sans selection:bg-black selection:text-white">
-      <Navbar />
+    <div className={`flex flex-col min-h-screen transition-colors pb-24 md:pb-12 ${zenMode ? 'bg-dark-grid text-white' : 'bg-canvas text-black'}`}>
+      {!zenMode && <Navbar />}
 
-      <main className="flex flex-col items-center flex-grow w-full max-w-6xl px-4 py-8 mx-auto md:py-12">
-
+      <main className="flex flex-col items-center flex-grow w-full max-w-7xl px-4 py-6 mx-auto md:px-8 md:py-10">
         {!hasJoined ? (
           <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
+            initial={{ opacity: 0, scale: 0.96 }}
             animate={{ opacity: 1, scale: 1 }}
-            className="flex flex-col items-center justify-center w-full max-w-xl p-10 mt-10 bg-white border-4 border-black rounded-3xl shadow-[12px_12px_0px_0px_rgba(0,0,0,1)] text-center"
+            className="w-full max-w-2xl p-7 md:p-10 mt-6 bg-white border-[4px] border-black rounded-[32px] shadow-[10px_10px_0_0_#000] text-center"
           >
-            <div className="mb-6 text-6xl drop-shadow-[4px_4px_0px_rgba(0,0,0,1)]">🍅</div>
-            <h1 className="text-4xl font-black tracking-tight uppercase md:text-5xl">Global Focus.</h1>
-            <p className="mt-4 text-lg font-bold text-gray-600">
-              Join the campus timer. What are you working on?
+            <div className="inline-flex items-center gap-2 px-3.5 py-1 mb-5 font-mono text-xs font-bold uppercase border-2 border-black rounded-full bg-[#FFE600]">
+              <span className={`w-2.5 h-2.5 rounded-full border border-black ${isConnected ? 'bg-green-500 animate-pulse' : 'bg-orange-400'}`} />
+              {isConnected ? 'Campus Arena Ready' : 'Connecting...'}
+            </div>
+
+            <div className="w-16 h-16 mx-auto mb-4 bg-[#A3E635] border-[3px] border-black rounded-2xl shadow-[4px_4px_0_0_#000] flex items-center justify-center">
+              <Timer className="w-8 h-8" strokeWidth={2.5} />
+            </div>
+            <h1 className="text-4xl font-bold tracking-tight md:text-5xl">Enter Focus Arena.</h1>
+            <p className="mt-3 text-base md:text-lg font-medium text-gray-600">
+              One tap to lock in with the campus-synced 25:00 timer.
             </p>
 
-            <form onSubmit={joinRoom} className="flex flex-col w-full gap-4 mt-8">
+            {/* 1-Tap Subject Presets */}
+            <div className="flex flex-wrap justify-center gap-2 mt-7 mb-6">
+              {PRESET_TOPICS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setStudyTopic(preset)}
+                  className={`px-3.5 py-1.5 text-xs md:text-sm font-bold border-2 border-black rounded-full transition-all ${
+                    studyTopic === preset
+                      ? 'bg-[#A3E635] shadow-none translate-y-[1px]'
+                      : 'bg-gray-100 hover:bg-yellow-100 shadow-[2px_2px_0_0_#000]'
+                  }`}
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+
+            <form onSubmit={(e) => joinRoom(e)} className="flex flex-col gap-3">
               <input
                 type="text"
                 autoFocus
-                maxLength={30}
+                maxLength={40}
                 value={studyTopic}
                 onChange={(e) => setStudyTopic(e.target.value)}
-                placeholder="e.g., DBMS Notes, OS Assignment..."
-                className="w-full px-6 py-4 text-xl font-bold transition-all bg-gray-100 border-4 border-black outline-none rounded-2xl focus:bg-white focus:shadow-[6px_6px_0px_0px_rgba(0,0,0,1)] placeholder-gray-400"
+                placeholder="Or type your focus mission..."
+                className="w-full px-5 py-4 text-lg font-bold text-center bg-gray-100 border-[3px] border-black rounded-2xl outline-none focus:bg-white focus:shadow-[4px_4px_0_0_#A3E635]"
               />
               <button
                 type="submit"
-                disabled={!studyTopic.trim()}
-                className="w-full px-8 py-4 text-2xl font-black text-white uppercase transition-transform bg-black border-4 border-black rounded-2xl shadow-[6px_6px_0px_0px_#A3E635] hover:translate-x-[2px] hover:translate-y-[2px] hover:shadow-[4px_4px_0px_0px_#A3E635] disabled:opacity-50 disabled:shadow-none disabled:translate-y-0"
+                disabled={!studyTopic.trim() || !isConnected}
+                className="w-full py-4 text-xl font-bold text-white uppercase bg-black rounded-2xl nb-btn-lime disabled:opacity-50"
               >
-                Enter the Zone
+                Lock In Now →
               </button>
             </form>
           </motion.div>
         ) : (
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="w-full"
-          >
-            <div className="flex flex-col items-center justify-between gap-6 mb-10 md:flex-row">
+          <div className="w-full">
+            {/* Arena Top Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
               <div>
-                <h1 className="text-4xl font-black uppercase tracking-tighter">Campus Sync Timer.</h1>
-                <p className="text-lg font-bold text-gray-500">Everyone here is locked in. Let's go.</p>
-              </div>
-              <button
-                onClick={leaveRoom}
-                className="px-6 py-3 font-black text-white uppercase transition-all bg-red-500 border-4 border-black rounded-xl shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:translate-x-[2px] hover:translate-y-[2px] hover:shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]"
-              >
-                Disconnect
-              </button>
-            </div>
-
-            <div className="flex flex-col gap-8 lg:flex-row">
-              <div className="flex flex-col items-center justify-center w-full p-10 bg-green-200 border-4 border-black lg:w-1/2 rounded-3xl shadow-[12px_12px_0px_0px_rgba(0,0,0,1)]">
-                <div className="text-[120px] md:text-[150px] font-black tracking-tighter leading-none mb-8 text-black drop-shadow-[4px_4px_0px_rgba(0,0,0,0.2)]">
-                  {formatTime(timeLeft)}
+                <div className="flex items-center gap-2 mb-1">
+                  <span className={`w-2.5 h-2.5 rounded-full ${timerRunning ? 'bg-[#A3E635] animate-pulse' : 'bg-[#FFE600]'}`} />
+                  <span className={`font-mono text-xs font-bold uppercase tracking-widest ${zenMode ? 'text-[#A3E635]' : 'text-gray-600'}`}>
+                    {timerRunning ? 'LIVE SPRINT IN PROGRESS' : 'STANDBY • READY TO START'}
+                  </span>
                 </div>
+                <h1 className="text-3xl md:text-4xl font-bold tracking-tight">
+                  Mission: {studyTopic}
+                </h1>
+              </div>
 
+              <div className="flex flex-wrap items-center gap-2">
                 <button
-                  onClick={startSyncTimer}
-                  className="px-10 py-5 text-2xl font-black text-white uppercase transition-transform bg-black border-4 border-black rounded-2xl shadow-[6px_6px_0px_0px_#FF90E8] hover:translate-x-[2px] hover:translate-y-[2px] hover:shadow-[4px_4px_0px_0px_#FF90E8]"
+                  onClick={toggleAmbient}
+                  className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold uppercase rounded-xl border-[3px] border-black transition-all ${
+                    ambientOn
+                      ? 'bg-[#00E5FF] text-black shadow-none translate-y-[1px]'
+                      : 'bg-white text-black shadow-[3px_3px_0_0_#000]'
+                  }`}
                 >
-                  START SYNC
+                  {ambientOn ? <Volume2 className="w-3.5 h-3.5" strokeWidth={2.5} /> : <Headphones className="w-3.5 h-3.5" strokeWidth={2.5} />}
+                  <span>{ambientOn ? 'Brown Noise ON' : 'Focus Noise'}</span>
+                </button>
+                <button
+                  onClick={() => setZenMode((z) => !z)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-black uppercase bg-[#FFE600] rounded-xl nb-btn"
+                >
+                  {zenMode ? <Minimize2 className="w-3.5 h-3.5" strokeWidth={2.5} /> : <Maximize2 className="w-3.5 h-3.5" strokeWidth={2.5} />}
+                  <span>{zenMode ? 'Exit Zen' : 'Zen Mode'}</span>
+                </button>
+                <button
+                  onClick={leaveRoom}
+                  className="px-4 py-2 text-xs font-bold text-white uppercase bg-red-500 rounded-xl nb-btn"
+                >
+                  Leave
                 </button>
               </div>
+            </div>
 
-              <div className="flex flex-col w-full lg:w-1/2">
-                <h2 className="mb-6 text-2xl font-black uppercase border-b-4 border-black pb-2">Currently Locked In ({usersInRoom.length})</h2>
+            <div className={`grid grid-cols-1 gap-7 ${zenMode ? 'max-w-xl mx-auto' : 'lg:grid-cols-12'}`}>
+              {/* CENTER ARENA TIMER RING */}
+              <div className={`${zenMode ? 'col-span-1' : 'lg:col-span-6'} p-7 md:p-9 bg-dark-grid text-white border-[4px] border-black rounded-[32px] shadow-[10px_10px_0_0_#000] flex flex-col items-center justify-center relative overflow-hidden`}>
+                {/* Confetti Burst on Sprint Complete */}
+                <AnimatePresence>
+                  {showCelebration && (
+                    <div className="absolute inset-0 pointer-events-none flex items-center justify-center z-20">
+                      {CONFETTI_PIECES.map((piece) => (
+                        <motion.span
+                          key={piece.id}
+                          initial={{ x: 0, y: 0, opacity: 1, scale: 0.6, rotate: 0 }}
+                          animate={{ x: piece.x, y: piece.y, opacity: 0, scale: 1.2, rotate: piece.rotate }}
+                          exit={{ opacity: 0 }}
+                          transition={{ duration: 1.6, ease: 'easeOut' }}
+                          style={{ backgroundColor: piece.color }}
+                          className="absolute w-3.5 h-3.5 border border-black rounded-sm"
+                        />
+                      ))}
+                    </div>
+                  )}
+                </AnimatePresence>
 
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 auto-rows-max overflow-y-auto max-h-[400px] p-2">
-                  {usersInRoom.map((userString, idx) => {
-                    const [uName, uTopic] = userString.split(':::');
-                    const isMe = uName === username;
-
-                    return (
-                      <div
-                        key={idx}
-                        className={`flex flex-col p-4 border-4 border-black rounded-2xl shadow-[6px_6px_0px_0px_rgba(0,0,0,1)] transition-transform hover:-translate-y-1 ${isMe ? 'bg-[#A3E635]' : 'bg-white'}`}
-                      >
-                        <div className="flex items-center gap-3 mb-3">
-                          <div
-                            onClick={() => handleProfileClick(uName)}
-                            className="relative cursor-pointer hover:scale-105 transition-transform"
-                          >
-                            <div className="flex items-center justify-center w-10 h-10 text-lg bg-pink-300 border-2 border-black rounded-full">👾</div>
-                            <div className="absolute bottom-0 right-0 w-3 h-3 bg-green-500 border-2 border-black rounded-full animate-pulse"></div>
-                          </div>
-
-                          <span
-                            onClick={() => handleProfileClick(uName)}
-                            className="text-xl font-black truncate cursor-pointer hover:underline"
-                          >
-                            @{uName} {isMe && '(You)'}
-                          </span>
-                        </div>
-
-                        <div className="px-3 py-2 text-sm font-black uppercase bg-gray-100 border-2 border-black inline-block rounded-xl truncate">
-                          Focus: {uTopic || 'Studying'}
-                        </div>
-                      </div>
-                    );
-                  })}
+                {/* Circular SVG Progress Clock */}
+                <div className="relative flex items-center justify-center w-[280px] h-[280px] sm:w-[300px] sm:h-[300px] mb-7">
+                  <svg className="w-full h-full -rotate-90" viewBox="0 0 300 300">
+                    <circle
+                      cx="150"
+                      cy="150"
+                      r={radius}
+                      fill="none"
+                      stroke="rgba(255,255,255,0.1)"
+                      strokeWidth="18"
+                    />
+                    <circle
+                      cx="150"
+                      cy="150"
+                      r={radius}
+                      fill="none"
+                      stroke={ringColor}
+                      strokeWidth="18"
+                      strokeLinecap="round"
+                      strokeDasharray={circumference}
+                      strokeDashoffset={strokeDashoffset}
+                      style={{ transition: 'stroke-dashoffset 0.8s linear, stroke 0.3s ease' }}
+                    />
+                  </svg>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center">
+                    <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-gray-400 mb-1">
+                      {showCelebration ? 'SPRINT COMPLETE!' : timerRunning ? 'DEEP FOCUS' : 'PAUSED'}
+                    </span>
+                    <div className="font-mono text-6xl sm:text-7xl font-extrabold tracking-tight tabular-nums leading-none">
+                      {formatTime(timeLeft)}
+                    </div>
+                  </div>
                 </div>
+
+                {/* Controls */}
+                <div className="flex flex-wrap justify-center gap-3 z-10">
+                  {!timerRunning ? (
+                    <button
+                      onClick={startSyncTimer}
+                      className="inline-flex items-center gap-2 px-8 py-4 text-lg font-bold text-black uppercase bg-[#A3E635] border-[3px] border-black rounded-2xl shadow-[5px_5px_0_0_#fff] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-y-1 transition-all"
+                    >
+                      <Play className="w-5 h-5 fill-black" strokeWidth={2.5} />
+                      <span>{showCelebration ? 'Next Round' : 'Start Sync'}</span>
+                    </button>
+                  ) : (
+                    <button
+                      onClick={pauseSyncTimer}
+                      className="inline-flex items-center gap-2 px-8 py-4 text-lg font-bold text-black uppercase bg-[#FFE600] border-[3px] border-black rounded-2xl shadow-[5px_5px_0_0_#fff] hover:translate-x-[1px] hover:translate-y-[1px] transition-all"
+                    >
+                      <Pause className="w-5 h-5 fill-black" strokeWidth={2.5} />
+                      <span>Pause</span>
+                    </button>
+                  )}
+                  <button
+                    onClick={resetSyncTimer}
+                    className="inline-flex items-center gap-2 px-6 py-4 text-lg font-bold text-white uppercase bg-white/10 border-[3px] border-white/40 rounded-2xl hover:bg-white/20 transition-colors"
+                  >
+                    <RotateCcw className="w-5 h-5" strokeWidth={2.5} />
+                    <span>Reset</span>
+                  </button>
+                </div>
+
+                {showCelebration && lastReward && (
+                  <div className="mt-5 z-10 flex flex-col items-center gap-2 p-4 w-full max-w-sm bg-black/70 border-2 border-[#A3E635] rounded-2xl text-center">
+                    <div className="font-mono text-sm font-extrabold text-[#A3E635]">
+                      +{lastReward.xpEarned} Karma • Day {lastReward.streakCount} Streak
+                    </div>
+                    {lastReward.bonusLabel && (
+                      <div className="font-mono text-[11px] font-bold text-[#FFE600]">
+                        {lastReward.bonusLabel}
+                      </div>
+                    )}
+                    <button
+                      onClick={() => navigate('/pulse')}
+                      className="mt-1 px-4 py-1.5 text-xs font-bold uppercase bg-[#FFE600] text-black border-2 border-black rounded-xl"
+                    >
+                      View on Campus Pulse
+                    </button>
+                  </div>
+                )}
               </div>
 
+              {/* RIGHT SIDE: Tasks + Locked-In Squad */}
+              {!zenMode && (
+                <div className="flex flex-col gap-6 lg:col-span-6">
+                  {/* Session Micro-Tasks */}
+                  <div className="p-5 bg-white text-black rounded-3xl nb-card">
+                    <div className="flex items-center justify-between mb-3">
+                      <h2 className="text-lg font-bold">Sprint Checklist ✓</h2>
+                      <span className="font-mono text-xs font-bold px-2.5 py-0.5 bg-[#FFE600] border-2 border-black rounded-full">
+                        {tasks.filter((t) => t.done).length}/{tasks.length}
+                      </span>
+                    </div>
+
+                    <form onSubmit={addTask} className="flex gap-2 mb-3">
+                      <input
+                        type="text"
+                        maxLength={80}
+                        value={taskInput}
+                        onChange={(e) => setTaskInput(e.target.value)}
+                        placeholder="Add a quick goal for this 25m..."
+                        className="flex-grow min-w-0 px-3.5 py-2.5 text-sm font-medium bg-gray-100 border-2 border-black rounded-xl outline-none focus:bg-white"
+                      />
+                      <button
+                        type="submit"
+                        disabled={!taskInput.trim()}
+                        className="px-4 py-2.5 text-xs font-bold uppercase text-black bg-[#A3E635] border-2 border-black rounded-xl shadow-[2px_2px_0_0_#000] disabled:opacity-40"
+                      >
+                        Add
+                      </button>
+                    </form>
+
+                    {tasks.length === 0 ? (
+                      <p className="text-xs font-medium text-gray-400">
+                        Write 1 tiny thing you will finish before the ring hits 00:00.
+                      </p>
+                    ) : (
+                      <div className="flex flex-col gap-2 max-h-[140px] overflow-y-auto">
+                        {tasks.map((task) => (
+                          <button
+                            key={task.id}
+                            onClick={() => toggleTask(task.id)}
+                            className={`flex items-center gap-3 px-3 py-2 text-left text-sm font-bold border-2 border-black rounded-xl transition-all ${
+                              task.done ? 'bg-[#A3E635]/40 line-through text-gray-600' : 'bg-[#F4F4F0]'
+                            }`}
+                          >
+                            <span className={`w-5 h-5 flex-shrink-0 flex items-center justify-center border-2 border-black rounded-md ${task.done ? 'bg-[#A3E635]' : 'bg-white'}`}>
+                              {task.done && <Check className="w-3.5 h-3.5" strokeWidth={3} />}
+                            </span>
+                            <span className="truncate">{task.text}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Live Squad Grid */}
+                  <div className="p-5 bg-white text-black rounded-3xl nb-card flex-grow">
+                    <div className="flex items-center justify-between mb-4">
+                      <h2 className="text-lg font-bold">Locked In Right Now</h2>
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 font-mono text-xs font-bold bg-[#A3E635] border-2 border-black rounded-full">
+                        <span className="w-2 h-2 bg-green-700 rounded-full animate-pulse" />
+                        {membersInRoom.length}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 max-h-[260px] overflow-y-auto pr-1">
+                      {membersInRoom.map((member) => {
+                        const isMe = member.username === username;
+                        return (
+                          <div
+                            key={member.username}
+                            onClick={() => handleProfileClick(member.username)}
+                            className={`p-3.5 border-2 border-black rounded-2xl cursor-pointer transition-transform hover:-translate-y-0.5 ${
+                              isMe ? 'bg-[#A3E635]' : 'bg-[#F4F4F0]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 mb-2 min-w-0">
+                              <div className="relative flex-shrink-0">
+                                <AvatarBadge name={member.username} className="w-9 h-9 text-xs rounded-full" />
+                                <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 bg-green-500 border-2 border-black rounded-full animate-pulse" />
+                              </div>
+                              <span className="font-bold text-sm truncate">
+                                @{member.username} {isMe && '(You)'}
+                              </span>
+                            </div>
+                            <div className="px-2.5 py-1 text-[11px] font-bold uppercase bg-white border-2 border-black rounded-lg truncate">
+                              {member.topic || 'Studying'}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
-          </motion.div>
+          </div>
         )}
 
-        <AnimatePresence>
-          {selectedProfile && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-md"
-              onClick={() => setSelectedProfile(null)}
-            >
-              <motion.div
-                initial={{ scale: 0.9, y: 20 }}
-                animate={{ scale: 1, y: 0 }}
-                exit={{ scale: 0.9, y: 20 }}
-                onClick={(e) => e.stopPropagation()}
-                className="w-full max-w-sm p-8 bg-white border-4 border-black shadow-[12px_12px_0px_0px_rgba(0,0,0,1)] text-center relative rounded-none"
-              >
-                {profileLoading ? (
-                  <div className="py-10 text-2xl font-black uppercase">Fetching... 📡</div>
-                ) : (
-                  <>
-                    <div className="flex items-center justify-center w-24 h-24 mx-auto mb-4 text-5xl bg-pink-300 border-4 border-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]">
-                      👾
-                    </div>
-                    <h2 className="text-3xl font-black uppercase">{selectedProfile.displayName || selectedProfile.username}</h2>
-                    <p className="font-black text-gray-500 uppercase tracking-widest mb-4">@{selectedProfile.username}</p>
-
-                    {/* NEW: Neo-Brutalist Stats Row */}
-                    <div className="flex justify-center gap-4 mb-6">
-                      <div className="flex flex-col items-center px-4 py-2 bg-yellow-300 border-4 border-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:-translate-y-1 transition-transform">
-                        <span className="text-xl font-black leading-none">{selectedProfile.karma || 0} ⭐</span>
-                        <span className="text-[10px] font-black uppercase tracking-widest mt-1">Karma</span>
-                      </div>
-                      <div className="flex flex-col items-center px-4 py-2 bg-[#00E5FF] border-4 border-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:-translate-y-1 transition-transform">
-                        <span className="text-xl font-black leading-none">{selectedProfile.friendsCount || 0} 🤝</span>
-                        <span className="text-[10px] font-black uppercase tracking-widest mt-1">Network</span>
-                      </div>
-                    </div>
-
-                    <div className="w-full h-1 mb-6 bg-black"></div>
-
-                    {selectedProfile.degree && (
-                      <div className="px-3 py-2 mb-4 text-sm font-black uppercase bg-[#FFC900] border-4 border-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]">
-                        {selectedProfile.degree} {selectedProfile.graduationYear ? `// CLASS OF ${selectedProfile.graduationYear}` : ''}
-                      </div>
-                    )}
-
-                    {selectedProfile.bio && (
-                      <p className="mb-6 text-sm font-bold text-gray-800 border-l-4 border-black pl-3 text-left">"{selectedProfile.bio}"</p>
-                    )}
-
-                    {(selectedProfile.studyGoals?.length > 0 || selectedProfile.techStack?.length > 0) && (
-                      <div className="flex flex-wrap justify-center gap-2 mb-8">
-                        {selectedProfile.studyGoals?.map((goal, i) => (
-                          <span key={`goal-${i}`} className="px-2 py-1 text-xs font-black uppercase bg-[#A3E635] border-2 border-black">
-                            {goal}
-                          </span>
-                        ))}
-                        {selectedProfile.techStack?.map((tech, i) => (
-                          <span key={`tech-${i}`} className="px-2 py-1 text-xs font-black uppercase bg-[#00E5FF] border-2 border-black">
-                            {tech}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    <button
-                      onClick={() => setSelectedProfile(null)}
-                      className="w-full px-4 py-4 font-black text-white uppercase transition-all bg-black border-4 border-black shadow-[6px_6px_0px_0px_#FF90E8] hover:translate-x-[2px] hover:translate-y-[2px] hover:shadow-[2px_2px_0px_0px_#FF90E8]"
-                    >
-                      Close Window
-                    </button>
-                  </>
-                )}
-              </motion.div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
+        <UserProfileModal
+          profile={selectedProfile}
+          loading={profileLoading}
+          onClose={() => setSelectedProfile(null)}
+          onProfileChange={(updated) => setSelectedProfile(updated)}
+        />
       </main>
     </div>
   );

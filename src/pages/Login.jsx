@@ -1,150 +1,73 @@
 import { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
+import { MessageSquare, ShieldCheck, Timer, Users } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import GoogleAuthButton from '../components/GoogleAuthButton';
 
-function EyeIcon() {
-  return (
-    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" />
-      <circle cx="12" cy="12" r="3" />
-    </svg>
-  );
-}
-
-function EyeOffIcon() {
-  return (
-    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24" />
-      <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
-      <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />
-      <line x1="2" y1="2" x2="22" y2="22" />
-    </svg>
-  );
-}
-
 export default function Login() {
-  const navigate = useNavigate();
-  const [formData, setFormData] = useState({ username: '', password: '' });
   const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [showPassword, setShowPassword] = useState(false);
-
-  const handleChange = (e) => {
-    setFormData({ ...formData, [e.target.name]: e.target.value });
-  };
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setError('');
-    setLoading(true);
-
-    try {
-      const response = await fetch(`${import.meta.env.VITE_API_URL}/api/users/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData)
-      });
-
-      const data = await response.json().catch(() => ({}));
-
-      if (response.ok && data.token) {
-        localStorage.setItem('token', data.token);
-        navigate('/dashboard');
-      } else {
-        setError(data.message || 'Failed to log in.');
-      }
-    } catch {
-      setError('Cannot connect to the server. It may be waking up or offline.');
-    } finally {
-      setLoading(false);
-    }
-  };
 
   return (
-    <div className="flex flex-col min-h-screen bg-[#F4F4F0] text-black font-sans selection:bg-black selection:text-white">
+    <div className="flex flex-col min-h-screen bg-canvas text-black">
       <Navbar />
 
-      <main className="flex flex-col items-center justify-center flex-grow px-4 py-8">
+      <main className="flex items-center justify-center flex-grow px-4 py-10">
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4 }}
-          className="w-full max-w-md p-6 bg-white border-4 border-black md:p-8 rounded-3xl shadow-[6px_6px_0px_0px_rgba(0,0,0,1)] md:shadow-[8px_8px_0px_0px_rgba(0,0,0,1)]"
+          className="grid w-full max-w-4xl grid-cols-1 overflow-hidden bg-white border-[4px] border-black md:grid-cols-12 rounded-[32px] shadow-[10px_10px_0_0_#000]"
         >
-          <h2 className="mb-2 text-3xl font-black md:text-4xl">Welcome Back.</h2>
-          <p className="mb-6 font-medium text-gray-600">Log in to lock in.</p>
-
-          {error && (
-            <div className="p-3 mb-4 text-sm font-bold text-red-800 bg-red-200 border-2 border-red-800 rounded-xl">
-              {error}
+          {/* LEFT POSTER PANEL */}
+          <div className="hidden md:flex md:col-span-5 flex-col justify-between p-8 bg-dark-grid text-white border-r-[4px] border-black">
+            <div>
+              <span className="inline-block px-3 py-1 font-mono text-[10px] font-bold uppercase bg-[#A3E635] text-black rounded-full">
+                Verified Access
+              </span>
+              <h2 className="mt-5 text-4xl font-bold leading-tight">
+                Your squad is already <span className="text-[#A3E635]">locked in.</span>
+              </h2>
+              <p className="mt-3 text-sm text-gray-400">
+                Real Google accounts keep the community authentic, spam-free, and college-verified.
+              </p>
             </div>
-          )}
-
-          <GoogleAuthButton label="continue_with" onError={setError} />
-
-          <div className="flex items-center gap-3 my-5">
-            <div className="flex-grow h-0.5 bg-gray-300" />
-            <span className="text-xs font-black tracking-widest text-gray-400 uppercase">or</span>
-            <div className="flex-grow h-0.5 bg-gray-300" />
+            <div className="flex flex-wrap gap-2">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-bold bg-[#FFE600] text-black rounded-full">
+                <Timer className="w-3.5 h-3.5" strokeWidth={2.5} /> Focus Arena
+              </span>
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-bold bg-[#00E5FF] text-black rounded-full">
+                <Users className="w-3.5 h-3.5" strokeWidth={2.5} /> Radar
+              </span>
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-bold bg-[#FF90E8] text-black rounded-full">
+                <MessageSquare className="w-3.5 h-3.5" strokeWidth={2.5} /> DMs
+              </span>
+            </div>
           </div>
 
-          <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-            <div className="flex flex-col text-left">
-              <label className="mb-1 text-sm font-bold">Username or Email</label>
-              <input
-                type="text"
-                name="username"
-                value={formData.username}
-                onChange={handleChange}
-                required
-                className="px-4 py-3 font-medium transition-all bg-gray-100 border-2 border-black outline-none rounded-xl focus:bg-white focus:shadow-[4px_4px_0px_0px_#A3E635]"
-                placeholder="hacker_01 or you@college.edu"
-              />
+          {/* RIGHT GOOGLE-ONLY SIGN IN */}
+          <div className="md:col-span-7 p-8 sm:p-10 md:p-12 flex flex-col justify-center">
+            <div className="w-12 h-12 mb-5 bg-[#A3E635] border-[3px] border-black rounded-2xl shadow-[3px_3px_0_0_#000] flex items-center justify-center">
+              <ShieldCheck className="w-6 h-6" strokeWidth={2.5} />
             </div>
 
-            <div className="flex flex-col text-left">
-              <label className="mb-1 text-sm font-bold">Password</label>
-              <div className="relative">
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  name="password"
-                  value={formData.password}
-                  onChange={handleChange}
-                  required
-                  className="w-full px-4 py-3 pr-12 font-medium transition-all bg-gray-100 border-2 border-black outline-none rounded-xl focus:bg-white focus:shadow-[4px_4px_0px_0px_#A3E635]"
-                  placeholder="••••••••"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  className="absolute text-gray-500 transition-colors right-4 top-3.5 hover:text-black"
-                >
-                  {showPassword ? <EyeOffIcon /> : <EyeIcon />}
-                </button>
+            <h2 className="mb-2 text-3xl font-bold tracking-tight md:text-4xl">Sign in with Google.</h2>
+            <p className="mb-7 font-medium text-gray-600">
+              One tap to enter The Index. Use your college email to auto-tag your campus.
+            </p>
+
+            {error && (
+              <div className="p-3 mb-5 text-sm font-bold text-red-900 bg-red-200 border-2 border-black rounded-xl">
+                {error}
               </div>
+            )}
+
+            <div className="p-5 bg-[#F4F4F0] border-[3px] border-black rounded-2xl flex flex-col items-center">
+              <GoogleAuthButton label="continue_with" onError={setError} />
             </div>
 
-            <button
-              type="submit"
-              disabled={loading}
-              className="px-5 py-3 mt-4 text-lg font-bold text-white transition-all bg-black border-2 border-black rounded-xl shadow-[4px_4px_0px_0px_#A3E635] hover:translate-x-[2px] hover:translate-y-[2px] hover:shadow-[2px_2px_0px_0px_#A3E635] disabled:opacity-60 disabled:cursor-not-allowed disabled:hover:translate-x-0 disabled:hover:translate-y-0"
-            >
-              {loading ? 'Logging In...' : 'Log In'}
-            </button>
-          </form>
-
-          <p className="mt-6 text-sm font-bold text-center text-gray-600">
-            New user?{' '}
-            <Link
-              to="/register"
-              className="text-black underline decoration-2 underline-offset-2 hover:text-[#A3E635] transition-colors"
-            >
-              Register here.
-            </Link>
-          </p>
+            <p className="mt-6 text-xs font-medium text-gray-500 text-center">
+              Password login has been removed to prevent fake accounts and keep campus communities verified.
+            </p>
+          </div>
         </motion.div>
       </main>
     </div>
