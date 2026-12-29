@@ -177,8 +177,13 @@ export default function Pomodoro() {
     const onTimerComplete = async (payload) => {
       playCompletionChime();
       setShowCelebration(true);
-      const durationMinutes = Number(payload?.durationMinutes) || 25;
 
+      // New backend auto-logs every member directly on the server (reliable even on sleeping mobile tabs)
+      if (payload?.serverLogged) {
+        return;
+      }
+
+      const durationMinutes = Number(payload?.durationMinutes) || 25;
       try {
         const res = await apiFetch('/api/pulse/sessions/log', {
           method: 'POST',
@@ -204,6 +209,16 @@ export default function Pomodoro() {
       showToast('Sprint complete. Take a 5 min breather.', 'success', 5000);
     };
 
+    const onSprintLogged = ({ stats } = {}) => {
+      if (!stats) return;
+      setLastReward(stats);
+      showToast(
+        `Sprint logged. +${stats.xpEarned} Karma • Day ${stats.streakCount} Streak`,
+        'success',
+        5500
+      );
+    };
+
     const onReconnect = () => {
       if (joinedRef.current) {
         socket.emit('join_room', { roomName: GLOBAL_ROOM_NAME, topic: topicRef.current });
@@ -213,12 +228,14 @@ export default function Pomodoro() {
     socket.on('timer_update', onTimerUpdate);
     socket.on('presence_update', onPresenceUpdate);
     socket.on('timer_complete', onTimerComplete);
+    socket.on('sprint_logged', onSprintLogged);
     socket.on('connect', onReconnect);
 
     return () => {
       socket.off('timer_update', onTimerUpdate);
       socket.off('presence_update', onPresenceUpdate);
       socket.off('timer_complete', onTimerComplete);
+      socket.off('sprint_logged', onSprintLogged);
       socket.off('connect', onReconnect);
       if (joinedRef.current) {
         socket.emit('leave_room', GLOBAL_ROOM_NAME);
