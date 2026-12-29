@@ -1,12 +1,30 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { GoogleLogin } from '@react-oauth/google';
 import { setToken } from '../utils/auth';
 
 export default function GoogleAuthButton({ label = 'continue_with', onError }) {
   const navigate = useNavigate();
+  const containerRef = useRef(null);
   const [loading, setLoading] = useState(false);
+  const [buttonWidth, setButtonWidth] = useState(260);
   const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
+
+  // Measure available container width so Google's iframe never overflows on mobile
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return undefined;
+
+    const updateWidth = () => {
+      const next = Math.min(320, Math.max(200, Math.floor(el.getBoundingClientRect().width)));
+      setButtonWidth((prev) => (Math.abs(prev - next) >= 4 ? next : prev));
+    };
+
+    updateWidth();
+    const observer = new ResizeObserver(updateWidth);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   const handleSuccess = async (credentialResponse) => {
     const credential = credentialResponse?.credential;
@@ -49,16 +67,17 @@ export default function GoogleAuthButton({ label = 'continue_with', onError }) {
   }
 
   return (
-    <div className="flex flex-col items-center w-full">
-      <div className={`flex justify-center w-full transition-opacity ${loading ? 'opacity-60 pointer-events-none' : ''}`}>
+    <div ref={containerRef} className="flex flex-col items-center w-full max-w-full overflow-hidden">
+      <div className={`flex justify-center w-full max-w-full overflow-hidden transition-opacity ${loading ? 'opacity-60 pointer-events-none' : ''}`}>
         <GoogleLogin
+          key={buttonWidth}
           onSuccess={handleSuccess}
           onError={() => onError?.('Google Sign-In popup failed or was closed.')}
           text={label}
           theme="outline"
           size="large"
           shape="pill"
-          width="320"
+          width={String(buttonWidth)}
         />
       </div>
       {loading && (

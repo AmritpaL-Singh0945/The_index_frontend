@@ -41,7 +41,7 @@ export default function Register() {
           </div>
 
           {/* RIGHT GOOGLE-ONLY SIGN UP */}
-          <div className="md:col-span-7 p-8 sm:p-10 md:p-12 flex flex-col justify-center">
+          <div className="md:col-span-7 p-5 sm:p-10 md:p-12 flex flex-col justify-center">
             <div className="w-12 h-12 mb-5 bg-[#FFE600] border-[3px] border-black rounded-2xl shadow-[3px_3px_0_0_#000] flex items-center justify-center">
               <ShieldCheck className="w-6 h-6" strokeWidth={2.5} />
             </div>
@@ -57,7 +57,7 @@ export default function Register() {
               </div>
             )}
 
-            <div className="p-5 bg-[#F4F4F0] border-[3px] border-black rounded-2xl flex flex-col items-center">
+            <div className="p-3 sm:p-5 bg-[#F4F4F0] border-[3px] border-black rounded-2xl flex flex-col items-center overflow-hidden">
               <GoogleAuthButton label="signup_with" onError={setError} />
             </div>
 
